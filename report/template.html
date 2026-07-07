@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Relatório de Análise — Detector de Plágio</title>
+    <style>
+        :root {
+            --bg: #0f1117;
+            --surface: #1a1d2e;
+            --surface2: #242738;
+            --border: #2d3148;
+            --text: #e8eaed;
+            --text-muted: #9aa0b4;
+            --accent: #6c5ce7;
+            --green: #2ecc71;
+            --yellow: #f1c40f;
+            --orange: #e67e22;
+            --red: #e74c3c;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            padding: 2rem;
+        }
+
+        .container { max-width: 900px; margin: 0 auto; }
+
+        .header {
+            text-align: center;
+            margin-bottom: 2rem;
+            padding: 2rem;
+            background: linear-gradient(135deg, var(--surface), var(--surface2));
+            border-radius: 12px;
+            border: 1px solid var(--border);
+        }
+
+        .header h1 {
+            font-size: 1.5rem;
+            margin-bottom: 0.5rem;
+            background: linear-gradient(135deg, #6c5ce7, #a29bfe);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .header .meta { color: var(--text-muted); font-size: 0.9rem; }
+
+        .summary-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 1rem;
+            margin-bottom: 2rem;
+        }
+
+        .summary-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1.2rem;
+            text-align: center;
+        }
+
+        .summary-card .value {
+            font-size: 1.8rem;
+            font-weight: 700;
+            margin-bottom: 0.3rem;
+        }
+
+        .summary-card .label {
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .risk-bar {
+            display: flex;
+            border-radius: 8px;
+            overflow: hidden;
+            height: 24px;
+            margin-bottom: 2rem;
+            background: var(--surface);
+        }
+
+        .risk-bar div {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: #fff;
+            min-width: 30px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 2rem;
+            background: var(--surface);
+            border-radius: 10px;
+            overflow: hidden;
+        }
+
+        th {
+            background: var(--surface2);
+            padding: 0.8rem 1rem;
+            text-align: left;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border);
+        }
+
+        td {
+            padding: 0.8rem 1rem;
+            border-bottom: 1px solid var(--border);
+            font-size: 0.9rem;
+        }
+
+        tr:last-child td { border-bottom: none; }
+
+        .risk-badge {
+            display: inline-block;
+            padding: 0.2rem 0.6rem;
+            border-radius: 4px;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+
+        .risk-low { background: rgba(46, 204, 113, 0.15); color: var(--green); }
+        .risk-attention { background: rgba(241, 196, 15, 0.15); color: var(--yellow); }
+        .risk-possible { background: rgba(230, 126, 34, 0.15); color: var(--orange); }
+        .risk-high { background: rgba(231, 76, 60, 0.15); color: var(--red); }
+
+        .detail-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 1.5rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .detail-card.attention { border-left: 3px solid var(--yellow); }
+        .detail-card.possible { border-left: 3px solid var(--orange); }
+        .detail-card.high { border-left: 3px solid var(--red); }
+
+        .detail-card h3 {
+            font-size: 1rem;
+            margin-bottom: 0.8rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .detail-section {
+            margin-top: 1rem;
+            padding: 1rem;
+            background: var(--surface2);
+            border-radius: 8px;
+            font-size: 0.85rem;
+        }
+
+        .detail-section .label {
+            font-weight: 600;
+            color: var(--accent);
+            margin-bottom: 0.4rem;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+        }
+
+        .detail-section .text {
+            color: var(--text-muted);
+            line-height: 1.5;
+        }
+
+        .scores {
+            display: flex;
+            gap: 1rem;
+            margin-top: 0.8rem;
+            flex-wrap: wrap;
+        }
+
+        .score-pill {
+            padding: 0.3rem 0.8rem;
+            background: var(--surface2);
+            border-radius: 20px;
+            font-size: 0.8rem;
+        }
+
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+
+        .disclaimer {
+            margin-top: 2rem;
+            padding: 1.5rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            line-height: 1.6;
+        }
+
+        .disclaimer strong { color: var(--text); }
+
+        .footer {
+            text-align: center;
+            margin-top: 2rem;
+            color: var(--text-muted);
+            font-size: 0.75rem;
+        }
+
+        @media print {
+            body { background: #fff; color: #333; padding: 1rem; }
+            .container { max-width: 100%; }
+            .header { background: #f5f5f5; }
+            .summary-card { background: #f5f5f5; }
+            table { background: #fff; }
+            .detail-card { background: #f9f9f9; }
+            .detail-section { background: #f0f0f0; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <!-- HEADER -->
+        <div class="header">
+            <h1>🔍 Relatório de Análise de Similaridade</h1>
+            <div class="meta">
+                <p>Arquivo: <strong>{{filename}}</strong></p>
+                <p>Data: {{date}}</p>
+            </div>
+        </div>
+
+        <!-- SUMMARY -->
+        <div class="summary-grid">
+            <div class="summary-card">
+                <div class="value">{{total_paragraphs}}</div>
+                <div class="label">Parágrafos encontrados</div>
+            </div>
+            <div class="summary-card">
+                <div class="value">{{analyzed_paragraphs}}</div>
+                <div class="label">Parágrafos analisados</div>
+            </div>
+            <div class="summary-card">
+                <div class="value">{{flagged_paragraphs}}</div>
+                <div class="label">Com possíveis problemas</div>
+            </div>
+            <div class="summary-card">
+                <div class="value" style="color: {{overall_color}}">{{overall_score}}</div>
+                <div class="label">Similaridade geral</div>
+            </div>
+            {{ai_summary_card}}
+        </div>
+
+        <!-- RISK BAR -->
+        <div class="risk-bar">
+            {{risk_bar_segments}}
+        </div>
+
+        <!-- TABLE -->
+        <table>
+            <thead>
+                <tr>
+                    <th>§</th>
+                    <th>Pág.</th>
+                    <th>Similaridade</th>
+                    <th>IA</th>
+                    <th>Risco</th>
+                    <th>Fonte</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{table_rows}}
+            </tbody>
+        </table>
+
+        <!-- DETAIL CARDS -->
+        {{detail_cards}}
+
+        <!-- DISCLAIMER -->
+        <div class="disclaimer">
+            <strong>⚠️ Aviso importante:</strong> Esta ferramenta identifica possíveis
+            similaridades textuais com fontes públicas encontradas na web. Os resultados
+            são estimativas e devem ser revisados manualmente. A ferramenta não substitui
+            uma avaliação acadêmica, editorial ou jurídica. A decisão final sobre a
+            originalidade de um texto deve ser sempre humana.
+        </div>
+
+        <div class="disclaimer">
+            <strong>🤖 Sobre a análise de IA:</strong> Esta análise não comprova que o texto
+            foi gerado por inteligência artificial. Ela apenas identifica padrões estatísticos
+            e estilísticos frequentemente associados a textos produzidos ou revisados por modelos
+            de linguagem. Os resultados podem conter falsos positivos e falsos negativos e devem
+            ser avaliados por uma pessoa.
+        </div>
+
+        <div class="footer">
+            <p>Gerado pelo Detector Simples de Possível Plágio — {{date}}</p>
+        </div>
+    </div>
+</body>
+</html>
