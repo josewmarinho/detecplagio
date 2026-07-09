@@ -49,7 +49,12 @@ def is_available() -> bool:
         return False
 
 
-def semantic_compare(paragraph: str, source_text: str) -> dict:
+def semantic_compare(
+    paragraph: str,
+    source_text: str,
+    window_size: int = SOURCE_WINDOW_SIZE,
+    overlap: int = SOURCE_WINDOW_OVERLAP,
+) -> dict:
     """
     Compara um parágrafo com o texto de uma fonte usando embeddings semânticos.
     Divide a fonte em janelas e encontra o bloco mais conceitualmente similar.
@@ -57,6 +62,8 @@ def semantic_compare(paragraph: str, source_text: str) -> dict:
     Args:
         paragraph: Texto do parágrafo original.
         source_text: Texto completo da fonte.
+        window_size: Tamanho da janela da fonte (em palavras).
+        overlap: Sobreposição entre janelas.
 
     Returns:
         Dict com:
@@ -71,8 +78,8 @@ def semantic_compare(paragraph: str, source_text: str) -> dict:
     # Dividir fonte em janelas
     windows = create_text_windows(
         source_text,
-        window_size=SOURCE_WINDOW_SIZE,
-        overlap=SOURCE_WINDOW_OVERLAP,
+        window_size=window_size,
+        overlap=overlap,
     )
 
     valid_windows = [w for w in windows if w.strip()]

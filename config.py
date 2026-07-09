@@ -37,21 +37,22 @@ SOURCE_WINDOW_OVERLAP = 50     # sobreposição entre blocos
 # Pesos do score
 # ──────────────────────────────────────────────
 # Com análise semântica
-WEIGHT_FUZZY_WITH_SEMANTIC = 0.50
-WEIGHT_TFIDF_WITH_SEMANTIC = 0.30
-WEIGHT_SEMANTIC = 0.20
+WEIGHT_FUZZY_WITH_SEMANTIC = 0.40
+WEIGHT_TFIDF_WITH_SEMANTIC = 0.35
+WEIGHT_SEMANTIC = 0.25
 
 # Sem análise semântica
-WEIGHT_FUZZY_WITHOUT_SEMANTIC = 0.60
-WEIGHT_TFIDF_WITHOUT_SEMANTIC = 0.40
+# Fuzzy reduzido: token_set_ratio inflava scores em textos temáticos
+WEIGHT_FUZZY_WITHOUT_SEMANTIC = 0.45
+WEIGHT_TFIDF_WITHOUT_SEMANTIC = 0.55
 
 # ──────────────────────────────────────────────
 # Classificação de risco
 # ──────────────────────────────────────────────
 RISK_THRESHOLDS = {
-    "low": (0, 39),
-    "attention": (40, 59),
-    "possible": (60, 79),
+    "low": (0, 44),
+    "attention": (45, 64),
+    "possible": (65, 79),
     "high": (80, 100),
 }
 

@@ -1,12 +1,15 @@
 """
 Módulo de cálculo do score final ponderado.
 Combina fuzzy matching, TF-IDF e similaridade semântica (opcional).
+
+Inclui desconto por divergência entre métricas (vocabulário temático)
+e por parágrafos de metodologia (similaridade esperada).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from comparison.fuzzy_matcher import fuzzy_compare
+from comparison.fuzzy_matcher import fuzzy_compare, shingle_containment
 from comparison.tfidf_matcher import tfidf_compare
 from comparison.semantic_matcher import semantic_compare
 from utils.helpers import classify_risk, risk_label, risk_icon, truncate_text
@@ -28,6 +31,7 @@ class ComparisonResult:
     fuzzy_score: float = 0.0
     tfidf_score: float = 0.0
     semantic_score: float = 0.0
+    containment_score: float = 0.0
     fuzzy_method: str = ""
     best_match_text: str = ""
     risk_key: str = "low"
@@ -35,6 +39,7 @@ class ComparisonResult:
     risk_icon: str = "✅"
     similarity_type: str = ""
     recommendation: str = ""
+    from_snippet: bool = False
 
 
 @dataclass
@@ -47,6 +52,7 @@ class ParagraphAnalysis:
     best_result: ComparisonResult | None = None
     all_results: list[ComparisonResult] = field(default_factory=list)
     was_analyzed: bool = False
+    sources_checked: int = 0  # nº de fontes efetivamente comparadas (0 = não verificado)
 
 
 def score_paragraph_against_source(
@@ -71,21 +77,34 @@ def score_paragraph_against_source(
     """
     result = ComparisonResult(url=source_url, title=source_title)
 
+    # Janela proporcional ao parágrafo: evita que `fuzz.ratio` seja diluído
+    # por janelas muito maiores que o trecho copiado (distorção de tamanho).
+    para_words = len(paragraph.split())
+    window_size = max(60, min(250, int(para_words * 1.5)))
+    overlap = window_size // 3
+
     # 1. Fuzzy matching
-    fuzzy_result = fuzzy_compare(paragraph, source_text)
+    fuzzy_result = fuzzy_compare(
+        paragraph, source_text, window_size=window_size, overlap=overlap
+    )
     result.fuzzy_score = fuzzy_result["score"]
     result.fuzzy_method = fuzzy_result["method"]
     best_match = fuzzy_result["best_match"]
+    partial_ratio = fuzzy_result.get("details", {}).get("partial_ratio", 0.0)
 
     # 2. TF-IDF
-    tfidf_result = tfidf_compare(paragraph, source_text)
+    tfidf_result = tfidf_compare(
+        paragraph, source_text, window_size=window_size, overlap=overlap
+    )
     result.tfidf_score = tfidf_result["score"]
     if tfidf_result["score"] > fuzzy_result["score"]:
         best_match = tfidf_result["best_match"]
 
     # 3. Semântica (opcional)
     if use_semantic:
-        semantic_result = semantic_compare(paragraph, source_text)
+        semantic_result = semantic_compare(
+            paragraph, source_text, window_size=window_size, overlap=overlap
+        )
         result.semantic_score = semantic_result["score"]
         if semantic_result["score"] > max(fuzzy_result["score"], tfidf_result["score"]):
             best_match = semantic_result.get("best_match", best_match)
@@ -102,6 +121,29 @@ def score_paragraph_against_source(
             result.fuzzy_score * WEIGHT_FUZZY_WITHOUT_SEMANTIC
             + result.tfidf_score * WEIGHT_TFIDF_WITHOUT_SEMANTIC
         )
+
+    # ── Containment de shingles (cópia literal / mosaico) ──
+    result.containment_score = shingle_containment(paragraph, source_text, n=5)
+
+    # ── Override de cópia forte ──
+    # Se o trecho aparece quase literalmente na fonte (partial_ratio alto) ou
+    # a maioria dos seus 5-gramas está na fonte (containment alto), isso É
+    # cópia — o score deve refletir isso e NÃO sofrer os descontos de
+    # divergência/metodologia, que só fazem sentido para semelhança temática.
+    is_strong_copy = partial_ratio >= 90 or result.containment_score >= 60
+
+    if is_strong_copy:
+        result.final_score = max(
+            result.final_score, partial_ratio, result.containment_score
+        )
+    else:
+        # ── Desconto por divergência entre fuzzy e TF-IDF ──
+        # Se fuzzy é alto mas TF-IDF é baixo, indica vocabulário compartilhado
+        # (mesmas palavras isoladas) mas sem frases copiadas → não é plágio real
+        result.final_score = _apply_divergence_discount(result)
+
+        # ── Desconto por parágrafo de metodologia ──
+        result.final_score = _apply_methodology_discount(result.final_score, paragraph)
 
     # Limitar score entre 0 e 100
     result.final_score = max(0.0, min(100.0, result.final_score))
@@ -123,8 +165,52 @@ def score_paragraph_against_source(
     return result
 
 
+def _apply_divergence_discount(result: ComparisonResult) -> float:
+    """
+    Aplica desconto quando há grande divergência entre fuzzy e TF-IDF.
+
+    Se fuzzy é alto mas TF-IDF é baixo (diferença > 20 pontos),
+    isso indica que as mesmas PALAVRAS existem em ambos os textos
+    mas NÃO as mesmas FRASES → vocabulário temático, não cópia.
+
+    Penalidade: reduz score final em até 15 pontos.
+    """
+    score = result.final_score
+    diff = result.fuzzy_score - result.tfidf_score
+
+    if diff > 20:
+        # Penalidade proporcional à divergência
+        penalty = min((diff - 20) * 0.3, 15)
+        score = max(0.0, score - penalty)
+
+    return score
+
+
+def _apply_methodology_discount(score: float, paragraph: str) -> float:
+    """
+    Aplica desconto para parágrafos de metodologia.
+
+    Textos metodológicos usam vocabulário padronizado ("revisão bibliográfica",
+    "critérios de inclusão", "coleta de dados"), então a similaridade com
+    fontes é esperada e NÃO indica plágio.
+
+    Desconto: reduz em 20% do score se detectado como metodologia.
+    """
+    try:
+        from report.llm_report import detect_methodology_paragraph
+        is_methodology, _ = detect_methodology_paragraph(paragraph)
+        if is_methodology:
+            score = score * 0.80  # reduz 20%
+    except ImportError:
+        pass
+
+    return score
+
+
 def _determine_similarity_type(result: ComparisonResult) -> str:
     """Determina o tipo de similaridade detectada."""
+    if result.containment_score >= 60:
+        return "Trechos idênticos à fonte (sequências de palavras copiadas)"
     if result.fuzzy_score >= 85:
         return "Cópia direta ou com alterações mínimas"
     elif result.fuzzy_score >= 70:

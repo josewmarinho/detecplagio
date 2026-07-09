@@ -1,6 +1,9 @@
 """
 Comparação de similaridade usando TF-IDF + Cosine Similarity.
 Detecta sobreposição vocabular e modificações parciais.
+
+Usa ngrams (2,3) para exigir que bigramas/trigramas inteiros
+coincidam — palavras isoladas não inflam o score.
 """
 from __future__ import annotations
 
@@ -8,10 +11,15 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from utils.helpers import normalize_text, create_text_windows
-from config import SOURCE_WINDOW_SIZE, SOURCE_WINDOW_OVERLAP
+from config import SOURCE_WINDOW_SIZE, SOURCE_WINDOW_OVERLAP, STOPWORDS_PT
 
 
-def tfidf_compare(paragraph: str, source_text: str) -> dict:
+def tfidf_compare(
+    paragraph: str,
+    source_text: str,
+    window_size: int = SOURCE_WINDOW_SIZE,
+    overlap: int = SOURCE_WINDOW_OVERLAP,
+) -> dict:
     """
     Compara um parágrafo com o texto de uma fonte usando TF-IDF.
     Divide a fonte em janelas e encontra o bloco mais similar.
@@ -19,6 +27,8 @@ def tfidf_compare(paragraph: str, source_text: str) -> dict:
     Args:
         paragraph: Texto do parágrafo original.
         source_text: Texto completo da fonte.
+        window_size: Tamanho da janela da fonte (em palavras).
+        overlap: Sobreposição entre janelas.
 
     Returns:
         Dict com:
@@ -31,8 +41,8 @@ def tfidf_compare(paragraph: str, source_text: str) -> dict:
     # Dividir fonte em janelas
     windows = create_text_windows(
         source_text,
-        window_size=SOURCE_WINDOW_SIZE,
-        overlap=SOURCE_WINDOW_OVERLAP,
+        window_size=window_size,
+        overlap=overlap,
     )
 
     norm_windows = [normalize_text(w) for w in windows]
@@ -50,8 +60,9 @@ def tfidf_compare(paragraph: str, source_text: str) -> dict:
     try:
         vectorizer = TfidfVectorizer(
             max_features=5000,
-            ngram_range=(1, 2),
+            ngram_range=(2, 3),      # exigir bigramas/trigramas (frases inteiras)
             min_df=1,
+            stop_words=list(STOPWORDS_PT),  # filtrar palavras comuns
         )
         tfidf_matrix = vectorizer.fit_transform(corpus)
 

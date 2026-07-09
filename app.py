@@ -27,6 +27,7 @@ from text_processing.segmenter import segment_text, get_relevant_paragraphs, Par
 from search.query_builder import build_queries
 from search.web_search import search_paragraph
 from search.source_fetcher import fetch_source
+from comparison.fuzzy_matcher import quick_fuzzy_check
 from comparison.scorer import (
     score_paragraph_against_source,
     ParagraphAnalysis,
@@ -332,11 +333,38 @@ if uploaded_file is not None:
             queries = build_queries(para.text, max_queries=searches_per_para)
             if queries:
                 search_results = search_paragraph(queries, max_results_per_query=max_results)
+
+                # Rankear pelos snippets da busca: baixa primeiro as páginas
+                # mais promissoras (aproveita o orçamento de tempo).
+                search_results = sorted(
+                    search_results,
+                    key=lambda sr: quick_fuzzy_check(para.text, sr.snippet or ""),
+                    reverse=True,
+                )
+
                 best_result: ComparisonResult | None = None
+                sources_checked = 0
                 for sr in search_results:
                     source = fetch_source(sr.url, timeout=page_timeout)
                     if not source.success or not source.text:
+                        # Fallback: se a página falhou mas o snippet já casa
+                        # fortemente, use o snippet como evidência mínima.
+                        snip = sr.snippet or ""
+                        if snip and quick_fuzzy_check(para.text, snip) >= 85:
+                            result = score_paragraph_against_source(
+                                paragraph=para.text,
+                                source_text=snip,
+                                source_url=sr.url,
+                                source_title=sr.title,
+                                use_semantic=use_semantic,
+                            )
+                            result.from_snippet = True
+                            analysis.all_results.append(result)
+                            sources_checked += 1
+                            if best_result is None or result.final_score > best_result.final_score:
+                                best_result = result
                         continue
+                    sources_checked += 1
                     result = score_paragraph_against_source(
                         paragraph=para.text,
                         source_text=source.text,
@@ -348,8 +376,10 @@ if uploaded_file is not None:
                     if best_result is None or result.final_score > best_result.final_score:
                         best_result = result
                 analysis.best_result = best_result or ComparisonResult()
+                analysis.sources_checked = sources_checked
             else:
                 analysis.best_result = ComparisonResult()
+                analysis.sources_checked = 0
 
             analyzed_results.append(analysis)
 
@@ -422,8 +452,13 @@ if uploaded_file is not None:
             1 for r in ai_results.values() if r.ai_score >= 30
         ) if ai_results else 0
 
+        # Parágrafos que NÃO puderam ser verificados (busca/download falharam)
+        # não devem entrar na média como se fossem "sem plágio".
+        verified_results = [a for a in analyzed_results if a.sources_checked > 0]
+        unverified_count = len(analyzed_results) - len(verified_results)
+
         scores_plag = [
-            a.best_result.final_score for a in analyzed_results if a.best_result
+            a.best_result.final_score for a in verified_results if a.best_result
         ]
         overall_plag = sum(scores_plag) / len(scores_plag) if scores_plag else 0.0
         overall_plag_key = classify_risk(overall_plag)
@@ -458,12 +493,13 @@ if uploaded_file is not None:
                 st.markdown(f'<div class="metric-card"><div class="value" style="color:{plag_color}">{format_percentage(overall_plag)}</div><div class="label">Plágio geral</div></div>', unsafe_allow_html=True)
 
         # ─── Barra de distribuição ───
+        # Considera apenas parágrafos efetivamente verificados.
         risk_counts = {"low": 0, "attention": 0, "possible": 0, "high": 0}
-        for a in analyzed_results:
+        for a in verified_results:
             if a.best_result:
                 risk_counts[a.best_result.risk_key] = risk_counts.get(a.best_result.risk_key, 0) + 1
 
-        total_analyzed = len(analyzed_results)
+        total_analyzed = len(verified_results)
         if total_analyzed > 0:
             bar_html = '<div class="risk-distribution">'
             risk_names = {"low": "Baixo", "attention": "Atenção", "possible": "Possível", "high": "Forte"}
@@ -474,6 +510,14 @@ if uploaded_file is not None:
                     bar_html += f'<div class="risk-segment" style="width:{pct:.1f}%;background:{RISK_COLORS[key]}">{count} {risk_names[key]}</div>'
             bar_html += '</div>'
             st.markdown(bar_html, unsafe_allow_html=True)
+
+        if unverified_count > 0:
+            st.info(
+                f"⚪ {unverified_count} parágrafo(s) **não puderam ser verificados** "
+                f"(nenhuma fonte foi encontrada ou baixada — busca offline, rate limit "
+                f"ou conteúdo não indexado). Eles **não** entram na média de plágio e "
+                f"não significam ausência de plágio."
+            )
 
         # ─── Filtro ───
         st.markdown("### 📋 Detalhamento por Parágrafo")
@@ -498,6 +542,7 @@ if uploaded_file is not None:
                 continue
             r = a.best_result
             ai = ai_results.get(a.paragraph_index) if ai_results else None
+            unverified = a.sources_checked == 0
 
             # Aplicar filtro
             if use_ai_detection:
@@ -533,18 +578,20 @@ if uploaded_file is not None:
             row = {
                 "§": f"{meth_tag}{a.paragraph_index}",
                 "Pág.": a.page or "—",
-                "Plágio": format_percentage(r.final_score),
+                "Plágio": "—" if unverified else format_percentage(r.final_score),
             }
             if use_ai_detection:
                 row["IA"] = format_percentage(ai.ai_score) if ai else "—"
-                row["Risco"] = combined_label
-                if is_meth:
+                row["Risco"] = "⚪ Não verificado" if unverified else combined_label
+                if unverified:
+                    row["Ação"] = "Sem fonte para comparar"
+                elif is_meth:
                     row["Ação"] = "Protocolo — similaridade esperada"
                 else:
                     row["Ação"] = combined_rec[:50] if combined_rec else "—"
             else:
-                row["Risco"] = f"{r.risk_icon} {r.risk_label}"
-                row["Fonte"] = source_display
+                row["Risco"] = "⚪ Não verificado" if unverified else f"{r.risk_icon} {r.risk_label}"
+                row["Fonte"] = "—" if unverified else source_display
 
             table_data.append(row)
 
@@ -631,16 +678,20 @@ if uploaded_file is not None:
                                 unsafe_allow_html=True,
                             )
 
-                        sc1, sc2, sc3 = st.columns(3)
+                        sc1, sc2, sc3, sc4 = st.columns(4)
                         with sc1:
                             st.metric("Fuzzy", format_percentage(r.fuzzy_score))
                         with sc2:
                             st.metric("TF-IDF", format_percentage(r.tfidf_score))
                         with sc3:
+                            st.metric("Trechos idênticos", format_percentage(r.containment_score))
+                        with sc4:
                             st.metric("Semântica", format_percentage(r.semantic_score) if use_semantic else "N/A")
 
                         if r.final_score >= 30:
                             st.info(f"**Tipo:** {r.similarity_type}")
+                        if r.from_snippet:
+                            st.caption("ℹ️ Evidência baseada no trecho de busca (a página não pôde ser baixada).")
                         if r.url and r.final_score >= 30:
                             st.markdown(f"**Fonte:** [{r.title or domain_from_url(r.url)}]({safe_url(r.url)})")
                         if r.risk_key != "low":

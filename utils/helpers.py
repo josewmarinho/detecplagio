@@ -14,10 +14,16 @@ from config import (
 
 
 def classify_risk(score: float) -> str:
-    """Retorna a chave de risco com base no score (0–100)."""
+    """Retorna a chave de risco com base no score (0–100).
+
+    Usa apenas o limite inferior de cada faixa, avaliando da mais alta
+    para a mais baixa. Assim scores fracionários (ex.: 44,5) nunca caem
+    em um vão entre faixas.
+    """
     score = max(0.0, min(100.0, score))
-    for key, (low, high) in RISK_THRESHOLDS.items():
-        if low <= score <= high:
+    for key in ("high", "possible", "attention", "low"):
+        low, _ = RISK_THRESHOLDS[key]
+        if score >= low:
             return key
     return "low"
 

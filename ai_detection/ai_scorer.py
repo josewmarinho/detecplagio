@@ -168,11 +168,15 @@ def analyze_paragraph_ai(
             )
     else:
         if use_perplexity and result.perplexity_value is not None:
+            # AI_WEIGHT_GENERIC_PHRASES_PPL pondera a especificidade (mesma
+            # convenção do caminho sem perplexidade). Sem este termo os pesos
+            # somavam apenas 0,90 e a especificidade era ignorada.
             result.ai_score = (
                 result.perplexity_score * AI_WEIGHT_PERPLEXITY
                 + result.statistical_score * AI_WEIGHT_STATISTICAL_PPL
                 + result.stylometric_score * AI_WEIGHT_STYLOMETRIC_PPL
                 + result.burstiness_score * AI_WEIGHT_BURSTINESS_PPL
+                + result.specificity_score * AI_WEIGHT_GENERIC_PHRASES_PPL
                 + result.repetition_score * AI_WEIGHT_REPETITION_PPL
             )
         else:
